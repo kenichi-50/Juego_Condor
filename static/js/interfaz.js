@@ -114,7 +114,7 @@ const UI = (() => {
             <ul class="lista">
               <li><strong>Volar y caminar a los dos lados:</strong> con ← y → vas y vuelves. Si no tocas nada, sigues hacia donde miras.</li>
               <li><strong>Térmicas:</strong> columnas de aire caliente. Dentro de ellas subes gratis y vas más despacio; alterna ← y → para dar vueltas y quedarte.</li>
-              <li><strong>Puntos de control:</strong> pasa por las banderas. Si pierdes todas las vidas, vuelves a la última.</li>
+              <li><strong>Puntos de control:</strong> pasa por las banderas. Si pierdes una vida, reapareces en la última; si pierdes las 3, repites el nivel.</li>
               <li><strong>Carroña:</strong> baja en picada y quédate quieto un momento para comer y recuperar energía.</li>
               <li><strong>Carroña morada = veneno.</strong> No la comas. La normal es segura.</li>
               <li><strong>Gallinazos:</strong> dan vueltas sobre la comida segura.</li>
@@ -253,6 +253,7 @@ const UI = (() => {
   }
 
   function fin(r) {
+    if (r.victoria && !r.historiaVista && typeof Historia !== "undefined") { Historia.reproducir(() => fin({ ...r, historiaVista: true })); return; }   // historia final al completar los niveles
     const p = Almacen.prefs;
     mostrar(`
       <section class="panel ancho fin ${r.victoria ? "victoria" : "derrota"}">

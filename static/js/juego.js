@@ -241,7 +241,7 @@ const Juego = (() => {
     if (causa === "veneno") mostrarDato("veneno");
     if (causa === "caza") mostrarDato("caza");
     if (causa === "rayo") UI.consejo("Un rayo con aviso: cuando veas la línea, sal de ahí.");
-    if (p.vidas <= 0) morir(p, causa);
+    if (p.vidas <= 0) morir(p, causa); else reaparecer(p, causa);   // con vidas restantes: vuelve al punto de control
   }
 
   function activarVista(p) {
@@ -314,7 +314,11 @@ const Juego = (() => {
   function consumirEnergia(p, cantidad) {
     if (!p.vivo) return false;
     p.energia = Math.max(0, p.energia - cantidad);
-    if (p.energia <= 0) { morir(p, "agotamiento"); return false; }
+    if (p.energia <= 0) {          // el agotamiento cuesta una vida: si quedan, reaparece en el punto de control
+      p.vidas--; p.danos++;
+      if (p.vidas <= 0) morir(p, "agotamiento"); else reaparecer(p, "agotamiento");
+      return false;
+    }
     const porcentaje = p.energia / p.energiaMax;
     if (porcentaje <= FISICA.energiaCritica) {
       if (p.energiaAlerta < 2) UI.consejo("Energía crítica: busca alimento.", 3000);
@@ -554,7 +558,7 @@ const Juego = (() => {
     emitir(c.x, M.suelo(c.x) - 90, 22, ["#ffe08a", "#ffffff", "#ffcf55"], { vel: 210, g: 60, tam: 5, vida: 1 });
     vivos().forEach((p) => { p.energia = Math.min(p.energiaMax, p.energia + 25); });
     const n = M.controles.filter((q) => q.activo).length;
-    UI.consejo(`Punto de control ${n} de ${M.controles.length}: +25 de energía.`, 3800);
+    UI.consejo(`Punto de control ${n} de ${M.controles.length}: +25 de energía. Si pierdes una vida, reapareces aquí.`, 4200);
   }
   function actualizarControles(dt) {
     for (const c of M.controles) {
@@ -563,10 +567,36 @@ const Juego = (() => {
       if (vivos().some((p) => p.x >= c.x)) activarControl(c);
     }
   }
+  /* Al perder una vida (daño o agotamiento) el cóndor reaparece en la última bandera alcanzada,
+     o al inicio del nivel si todavía no pasó ninguna. Conserva las vidas que le quedan. */
+  function reaparecer(p, causa) {
+    const c = M.control;
+    emitir(p.x, p.y, 16, ["#1a1d27", "#2e3649", "#f4f6f7"], { vel: 150, g: 260, tam: 5, vida: 1 });
+    SND.play("dano");
+    if (p.comiendo) { p.comiendo.obj.estado = 0; p.comiendo.obj.por = null; p.comiendo = null; }
+    let x = c ? c.x - 30 * p.id : 260 - p.id * 70;
+    const otro = vivos().find((q) => q !== p);
+    if (otro) x = Math.max(x, otro.x - 280);                     // en pareja no queda fuera de la pantalla del compañero
+    p.x = x; p.y = c || otro ? Math.min(210, M.suelo(x) - 120) : 170 + p.id * 60;
+    p.vx = N.vel; p.vy = 0; p.suelo = false; p.dir = 1; p.dirV = 1; p.dirS = 1; p.glideT = 0; p.mult = 1; p.multPrev = 1;
+    p.aleteoT = 0; p.amp = 0; p.pasoAmp = 0; p.aterrizajeT = 0; p.despegueT = 0; p.vuelo = 1; p.spreadV = 1; p.vistaT = 0; p.energiaAlerta = 0;
+    p.energia = Math.max(p.energia, p.energiaMax * 0.6);
+    for (const k in p.pod) p.pod[k] = 0;
+    p.invul = 2.5; p.modo = "planeando";
+    const v = vivos(); cam = clamp(v.reduce((s2, q) => s2 + q.x, 0) / v.length - 300, 0, M.L - 640);
+    sacudida = 10; destello = 1.4; destelloColor = "8,10,24";
+    const quien = jugadores.length > 1 ? `${p.nombre}: ` : "";
+    UI.consejo(`${quien}${causa === "agotamiento" ? "sin energía. " : ""}${c ? "Vuelves al punto de control" : "Vuelves al inicio del nivel"}. Vidas: ${p.vidas}.`, 3600);
+  }
+
+  /* Sin vidas (todos los jugadores): se repite el nivel desde el principio con las vidas completas. */
   function perderTodo() {
     if (estado !== "jugando" && estado !== "llegando") return;
     if (vivos().length) return;
-    terminarPartida(false);
+    SND.play("gameover");
+    partida.vidasIni = jugadores.map(() => FISICA.vidas);
+    SND.musica(true); empezarNivel();
+    UI.consejo("Sin vidas: repites el nivel desde el principio.", 5000);
   }
 
   function actualizarCarronas(dt) {
@@ -721,7 +751,22 @@ const Juego = (() => {
     const c = parseInt(N.cielo[2].slice(1), 16);
     M.nebRGB = `${c >> 16},${(c >> 8) & 255},${c & 255}`;
   }
+  /* Sortea una pregunta distinta por nivel (y mezcla sus opciones) cada vez que empieza una partida.
+     Evita repetir la misma pregunta de la partida anterior en ese nivel. */
+  function sortearPreguntas() {
+    const ultimas = Almacen.leer("gdc.preguntas", []), nuevas = [];
+    BANCO_PREGUNTAS.forEach((banco, i) => {
+      let k;
+      do { k = Math.floor(Math.random() * banco.length); } while (banco.length > 1 && k === ultimas[i]);
+      nuevas[i] = k;
+      const q = banco[k], orden = q.opciones.map((_, j) => j);
+      for (let j = orden.length - 1; j > 0; j--) { const r = Math.floor(Math.random() * (j + 1)); [orden[j], orden[r]] = [orden[r], orden[j]]; }
+      PREGUNTAS[i] = Object.assign({}, q, { opciones: orden.map((j) => q.opciones[j]), correcta: orden.indexOf(q.correcta) });
+    });
+    Almacen.guardar("gdc.preguntas", nuevas);
+  }
   function nuevaPartida() {
+    sortearPreguntas();
     SND.iniciar(); SND.musica(true);
     partida = { puntos: 0, estrellas: [], limpios: [], correctas: 0, vistas: 0, vidasIni: [], tips: new Set(), poderes: new Set() };
     cargarNivel(0); estado = "intro"; UI.hudVisible(false); UI.limpiarAvisos(); UI.intro(0);
